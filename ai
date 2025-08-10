@@ -1,0 +1,201 @@
+import { initializeApp } from "firebase/app";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth";
+import { getFirestore } from "firebase/firestore";
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID
+};
+
+const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const provider = new GoogleAuthProvider();
+export const db = getFirestore(app);
+export const loginWithGoogle = () => signInWithPopup(auth, provider);
+export const logout = () => signOut(auth);
+import React, { useEffect, useState } from 'react';
+import { auth, loginWithGoogle, logout } from './firebase';
+import { onAuthStateChanged } from "firebase/auth";
+import Nav from './components/Nav';
+import Hero from './components/Hero';
+import Features from './components/Features';
+import Pricing from './components/Pricing';
+import Contact from './components/Contact';
+import Chatbot from './components/Chatbot';
+
+export default function App(){
+  const [user, setUser] = useState(null);
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => setUser(u));
+    return () => unsub();
+  }, []);
+
+  return (
+    <div className="min-h-screen bg-gray-50 text-slate-900">
+      <Nav user={user} onLogin={loginWithGoogle} onLogout={logout} />
+      <main className="max-w-6xl mx-auto px-6 py-12">
+        <Hero />
+        <Features />
+        <Pricing />
+        <Contact />
+        <div className="mt-12">
+          <h2 className="text-2xl font-semibold">Live demo chatbot</h2>
+          {!user ? (
+            <p className="mt-2">Please <button onClick={loginWithGoogle} className="text-indigo-600 underline">sign in</button> to use the chatbot.</p>
+          ) : (
+            <Chatbot user={user} />
+          )}
+        </div>
+      </main>
+      <footer className="border-t mt-12 py-6 text-center text-sm text-slate-600">
+        © {new Date().getFullYear()} NexaBoost — AI Automation for local businesses
+      </footer>
+    </div>
+  );
+}
+import React from 'react';
+export default function Nav({user, onLogin, onLogout}){
+  return (
+    <header className="bg-white shadow-sm">
+      <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-pink-500 rounded-md flex items-center justify-center text-white font-bold">NB</div>
+          <div>
+            <h1 className="font-semibold">NexaBoost</h1>
+            <p className="text-xs text-slate-500">AI email & workflow automation</p>
+          </div>
+        </div>
+        <nav className="flex items-center gap-6">
+          {user ? (
+            <>
+              <span className="text-sm">Hi, {user.displayName}</span>
+              <button onClick={onLogout} className="text-sm text-red-600">Logout</button>
+            </>
+          ) : (
+            <button onClick={onLogin} className="px-4 py-2 bg-indigo-600 text-white rounded-md">Sign in with Google</button>
+          )}
+        </nav>
+      </div>
+    </header>
+  );
+}
+import React, { useState, useEffect, useRef } from 'react';
+import axios from 'axios';
+import { db } from '../firebase';
+import { collection, addDoc, query, orderBy, onSnapshot } from 'firebase/firestore';
+
+export default function Chatbot({user}){
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const listRef = useRef(null);
+
+  useEffect(() => {
+    const q = query(collection(db, 'users', user.uid, 'messages'), orderBy('timestamp'));
+    const unsub = onSnapshot(q, (snapshot) => {
+      setMessages(snapshot.docs.map(doc => doc.data()));
+    });
+    return () => unsub();
+  }, [user]);
+
+  useEffect(() => {
+    listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages]);
+
+  async function send(){
+    if(!input.trim()) return;
+    const userMsg = {from: 'user', text: input, timestamp: Date.now()};
+    await addDoc(collection(db, 'users', user.uid, 'messages'), userMsg);
+    setInput('');
+    setLoading(true);
+    try{
+      const res = await axios.post('/api/chat', { message: userMsg.text });
+      const botMsg = {from: 'bot', text: res.data?.reply || 'Sorry, something went wrong.', timestamp: Date.now()};
+      await addDoc(collection(db, 'users', user.uid, 'messages'), botMsg);
+    } catch(err){
+      await addDoc(collection(db, 'users', user.uid, 'messages'), {from: 'bot', text: 'Error connecting to API.', timestamp: Date.now()});
+    } finally{
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 bg-white p-4 rounded-xl shadow max-w-xl">
+      <div className="h-64 overflow-auto p-2 space-y-2 bg-slate-50 rounded">
+        {messages.map((m,i) => (
+          <div key={i} className={m.from==='user' ? 'text-right' : 'text-left'}>
+            <div className={m.from==='user' ? 'inline-block bg-indigo-600 text-white px-3 py-2 rounded-lg' : 'inline-block bg-white border px-3 py-2 rounded-lg'}>
+              {m.text}
+            </div>
+          </div>
+        ))}
+        <div ref={listRef} />
+      </div>
+      <div className="mt-3 flex gap-2">
+        <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=> e.key==='Enter' && send()} className="flex-1 border p-2 rounded" placeholder="Type a message..." />
+        <button onClick={send} disabled={loading} className="px-4 py-2 bg-indigo-600 text-white rounded">{loading ? '...' : 'Send'}</button>
+      </div>
+    </div>
+  );
+}
+VITE_FIREBASE_API_KEY=your_firebase_api_key
+VITE_FIREBASE_AUTH_DOMAIN=your_project.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=your_project_id
+VITE_FIREBASE_STORAGE_BUCKET=your_project.appspot.com
+VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
+VITE_FIREBASE_APP_ID=your_app_id
+OPENAI_API_KEY=your_openai_api_key
+{
+  "name": "nexaboost-ai",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "axios": "^1.4.0",
+    "firebase": "^9.22.2",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "scripts": {
+    "start": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^4.3.9"
+  }
+}
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()]
+});
+import { Configuration, OpenAIApi } from "openai";
+
+const configuration = new Configuration({
+  apiKey: process.env.OPENAI_API_KEY,
+});
+const openai = new OpenAIApi(configuration);
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+  const { message } = req.body;
+  if (!message) return res.status(400).json({ error: 'Message required' });
+
+  try {
+    const completion = await openai.createChatCompletion({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: message }],
+    });
+    res.status(200).json({ reply: completion.data.choices[0].message.content });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'OpenAI API error' });
+  }
+}
